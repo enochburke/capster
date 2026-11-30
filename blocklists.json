@@ -1,0 +1,6 @@
+{
+  "urlContains": ["trygravity.ai", "advertisement"],
+  "urlEndsWith": ["/ad"],
+  "elementAttributeContains": ["-ad-", "gravity"],
+  "releaseSubstringChecks": ["gravity"]
+}

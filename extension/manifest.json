@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "Capster",
+  "version": "0.0.1.0",
+  "description": "Block ad requests and hide ad elements on capy.ai. Click the toolbar icon to switch both filters on or off.",
+  "permissions": ["storage", "declarativeNetRequest"],
+  "declarative_net_request": {
+    "rule_resources": [
+      { "id": "requests", "enabled": true, "path": "compiled/requests.json" }
+    ]
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "action": {
+    "default_title": "Capster is on — click to show ads",
+    "default_icon": {
+      "16": "icons/on-16.png",
+      "32": "icons/on-32.png",
+      "48": "icons/on-48.png",
+      "128": "icons/on-128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/on-16.png",
+    "32": "icons/on-32.png",
+    "48": "icons/on-48.png",
+    "128": "icons/on-128.png"
+  },
+  "background": {
+    "service_worker": "compiled/background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://capy.ai/*", "https://www.capy.ai/*"],
+      "js": ["compiled/content.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

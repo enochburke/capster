@@ -1,0 +1,16 @@
+{
+  "name": "capster-build",
+  "private": true,
+  "devDependencies": {
+    "@noble/hashes": "2.4.0",
+    "acorn": "8.15.0",
+    "acorn-walk": "8.3.5",
+    "astring": "1.9.0",
+    "esbuild": "0.28.2",
+    "eslint-scope": "8.4.0",
+    "fflate": "0.8.3",
+    "javascript-obfuscator": "5.11.0",
+    "terser": "5.51.4",
+    "wabt": "1.0.39"
+  }
+}

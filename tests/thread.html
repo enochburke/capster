@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="style-src 'none'">
+<title>Capster fixture</title>
+<style id="fixture-inline">:root { --inline-style-probe: allowed; }</style>
+<script>
+  window.fixtureConsole = Object.fromEntries(["debug", "log", "info", "warn", "error"].map(name => [name, console[name]]));
+  window.probeRequests = urls => Promise.all(urls.map(url =>
+    fetch(url, {cache: "no-store"}).then(response => response.ok, () => false)
+  ));
+</script>
+<main>
+  <article id="message">
+    <p id="discussion">Can we talk about gravity, -ad- and advertisement?</p>
+    <a id="ordinary" href="https://example.org/">Sponsored content guidelines</a>
+    <a id="pasted" href="https://api.trygravity.ai/track/click?p=quoted">a tracking link in a message</a>
+  </article>
+  <section id="messages">
+    <div class="grid" id="mixed-slot">
+      <p id="sibling">Keep this reply visible</p>
+      <a id="owned" href="/thread.html"
+        data-track-owner="features/thread/gravity-ad.tsx#SponsoredCard:a[onClick=handleClick]">Sponsored card</a>
+    </div>
+    <span id="sdk-text" data-gravity-ad>SDK text ad</span>
+    <a id="badge-ad" href="https://api.trygravity.ai/track/click?p=badge"><small>Sponsored</small> Product</a>
+    <a id="rel-ad" href="https://api.trygravity.ai/track/click?p=rel" rel="sponsored">Product</a>
+    <span id="by-name" data-embedded-ad-placement>Another placement</span>
+    <a id="by-value" class="another-AD-placement">Card preview</a>
+    <section id="by-vendor" data-provider="new-GRaViTy-unit">Another provider placement</section>
+    <div id="wrong-tag" data-gravity-frame data-gravity-ad-link
+      data-track-owner="features/thread/gravity-ad.tsx#SponsoredCard:preview">Preview metadata</div>
+    <span id="near-marker" data-ad="advertisement" class="grav-ity">Advertising preferences</span>
+    <div id="theme" data-gravity-theme-root>Theme card</div>
+    <div id="unit" data-gravity-unit-host>Rendered unit</div>
+    <div id="placement" data-gravity-frame-placement>Frame placement</div>
+    <iframe id="frame" data-gravity-frame srcdoc="A frame"></iframe>
+    <a id="sdk-link" data-gravity-ad-link href="/thread.html">SDK ad link</a>
+    <div id="recycled">A regular message</div>
+  </section>
+  <section id="composer">
+    <div id="composer-slot" class="pointer-events-auto relative mb-2 grid" style="margin-bottom: 8px">
+      <div inert aria-hidden="true">Previous creative</div>
+      <a id="composer-ad" class="group/ad" rel="noopener noreferrer sponsored"
+        data-track-owner="features/thread/gravity-ad.tsx#SponsoredCard:a[onClick=handleClick]"
+        href="https://api.trygravity.ai/track/click?p=composer">
+        <strong>Weekly reports for 20 clients</strong>
+        <span>Ad</span>
+        <span>One agency's account manager sends 20 reports</span>
+        <span>example.com ↗</span>
+      </a>
+    </div>
+    <textarea id="input" aria-label="Message"></textarea>
+  </section>
+  <button id="replace-styles">Replace page styles</button>
+  <a id="navigation" href="/probe/navigation/ad">Navigate</a>
+  <img id="parser-image" src="/probe/parser/advertisement.svg" alt="request probe">
+</main>
+<script>
+  document.getElementById("replace-styles").addEventListener("click", () => {
+    const pageSheet = new CSSStyleSheet();
+    pageSheet.replaceSync(":root { --fixture-theme: refreshed; }");
+    document.adoptedStyleSheets = [pageSheet];
+    for (const style of document.querySelectorAll("style:not(#fixture-inline)")) style.remove();
+    const ad = document.createElement("p");
+    ad.id = "refreshed-offer";
+    ad.dataset.gravityAd = "";
+    ad.textContent = "Fresh offer";
+    document.getElementById("messages").append(ad);
+  });
+</script>
+</html>
