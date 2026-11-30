@@ -1,0 +1,109 @@
+name: Extension
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - name: Build browser ZIPs
+        id: build
+        run: |
+          python3 scripts/build.py
+          echo "version=$(cat dist/version.txt)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: capster-packages-${{ github.run_attempt }}
+          path: |
+            dist/capster-chromium.zip
+            dist/capster-firefox.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  browser:
+    needs: package
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, firefox-140]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact }}
+          merge-multiple: true
+          path: dist
+      - uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4
+        id: chrome
+        if: matrix.browser == 'chromium'
+        with:
+          chrome-version: stable
+          install-chromedriver: true
+      - name: Install Firefox 140 ESR
+        if: matrix.browser == 'firefox-140'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 https://archive.mozilla.org/pub/firefox/releases/140.0esr/linux-x86_64/en-US/firefox-140.0esr.tar.xz --output firefox.tar.xz
+          echo '2fcc6f719973360d72fd93d8038d86e399dc51f2d473380aa42eb9ff61e61275f6379ed5d4b02ebd7f1a5e55d43853d1d4259ac5cb8afafc7aa102ea758350dd  firefox.tar.xz' | sha512sum --check
+          tar -xf firefox.tar.xz
+          echo "CAPSTER_FIREFOX_BINARY=$RUNNER_TEMP/firefox/firefox" >> "$GITHUB_ENV"
+      - name: Prepare browser fixture
+        run: |
+          python3 -m venv /tmp/capster-venv
+          /tmp/capster-venv/bin/pip install --quiet selenium==4.54.0
+          echo '127.0.0.1 capy.ai api.capy.ai api.trygravity.ai' | sudo tee -a /etc/hosts
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=capy.ai -addext 'subjectAltName=DNS:capy.ai,DNS:api.capy.ai,DNS:api.trygravity.ai,IP:127.0.0.1' -keyout /tmp/capster.key -out /tmp/capster.crt
+      - name: Exercise packaged extension
+        env:
+          CAPSTER_VERSION: ${{ needs.package.outputs.version }}
+          CHROME_BINARY: ${{ steps.chrome.outputs.chrome-path }}
+          CHROMEDRIVER_BINARY: ${{ steps.chrome.outputs.chromedriver-path }}
+        run: xvfb-run -a /tmp/capster-venv/bin/python tests/browser.py ${{ matrix.browser }}
+
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [package, browser]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: capster-release
+      queue: max
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact }}
+          merge-multiple: true
+          path: dist
+      - name: Publish the tested ZIPs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CAPSTER_VERSION: ${{ needs.package.outputs.version }}
+        run: python3 scripts/publish.py "$CAPSTER_VERSION"
