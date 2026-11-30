@@ -3,9 +3,8 @@ import { fileURLToPath } from "node:url";
 import { parse } from "acorn";
 import { build } from "esbuild";
 import JavaScriptObfuscator from "javascript-obfuscator";
-import wabtFactory from "wabt";
 import { sealProgram } from "../runtime/image.mjs";
-import { Op } from "../runtime/opcodes.mjs";
+import { buildVm } from "./build-vm.mjs";
 import { compilePolicy } from "./compile-policy.mjs";
 import { releaseDiagnostics, releaseError } from "./diagnostics.mjs";
 import { assertNoRuleLiterals, buildElementTable, buildRequestRuleset } from "./blocklists.mjs";
@@ -35,24 +34,6 @@ const targets = {
     listenForInstall: "events.listeners[2]",
   },
 };
-
-async function compileInterpreter() {
-  const wabt = await wabtFactory();
-  const source = await readFile(new URL("runtime/core.wat", root), "utf8");
-  const values = { ...Op, OPCODE_COUNT: 1 + Math.max(...Object.values(Op)) };
-  const wat = source.replace(/\{\{(\w+)\}\}/g, (_, name) => {
-    if (!Object.hasOwn(values, name)) throw new Error(`Unknown interpreter instruction ${name}`);
-    return String(values[name]);
-  });
-  const module = wabt.parseWat("core.wat", wat, { reference_types: true });
-  try {
-    module.resolveNames();
-    module.validate();
-    return module.toBinary({ write_debug_names: false }).buffer;
-  } finally {
-    module.destroy();
-  }
-}
 
 function stripComments(code) {
   const comments = [];
@@ -99,7 +80,9 @@ async function buildBundle(name, bindings, program, attempt) {
     write: false,
     minify: true,
     legalComments: "none",
+    define,
   });
+  if (/\bVM_ABI\b/.test(built.outputFiles[0].text)) throw new Error("Unresolved interpreter bridge name");
   assertNoRuleLiterals([built.outputFiles[0].text]);
   if (containsIdentifier(built.outputFiles[0].text)) throw new Error("Personal identifier in bundled source");
   const native = await releaseDiagnostics(built.outputFiles[0].text, { vendor: true });
@@ -117,8 +100,10 @@ async function buildBundle(name, bindings, program, attempt) {
   if (!containsIdentifier(bundle)) return bundle;
 }
 
-const core = await compileInterpreter();
-if (containsIdentifier(Buffer.from(core).toString("latin1"))) throw new Error("Personal identifier in interpreter");
+const { core, define } = await buildVm();
+const coreText = Buffer.from(core).toString("latin1");
+assertNoRuleLiterals([coreText]);
+if (containsIdentifier(coreText)) throw new Error("Personal identifier in interpreter");
 const bundles = { "requests.json": buildRequestRuleset() };
 if (containsIdentifier(JSON.stringify(JSON.parse(bundles["requests.json"])))) {
   throw new Error("Personal identifier in request rules");
