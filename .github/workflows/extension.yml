@@ -8,16 +8,6 @@ on:
 permissions:
   contents: read
 
-# The repository uses the SHA-256 object format. actions/checkout initializes
-# its runner workspace with plain `git init`, which defaults to SHA-1 and makes
-# the fetch fail with "mismatched algorithms: client sha1; server sha256".
-# Injecting init.defaultObjectFormat through GIT_CONFIG_* env vars applies to
-# every git invocation, including inside checkout.
-env:
-  GIT_CONFIG_COUNT: 1
-  GIT_CONFIG_KEY_0: init.defaultObjectFormat
-  GIT_CONFIG_VALUE_0: sha256
-
 jobs:
   package:
     runs-on: ubuntu-24.04
@@ -25,7 +15,7 @@ jobs:
       version: ${{ steps.build.outputs.version }}
       artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -57,7 +47,7 @@ jobs:
       matrix:
         browser: [chromium, firefox, firefox-140]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -103,7 +93,7 @@ jobs:
       group: capster-release
       queue: max
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
