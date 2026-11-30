@@ -100,7 +100,7 @@ async function buildBundle(name, bindings, program, attempt) {
   if (!containsIdentifier(bundle)) return bundle;
 }
 
-const { core, define } = await buildVm();
+const { core, define, opcodes } = await buildVm();
 const coreText = Buffer.from(core).toString("latin1");
 assertNoRuleLiterals([coreText]);
 if (containsIdentifier(coreText)) throw new Error("Personal identifier in interpreter");
@@ -113,7 +113,7 @@ for (const [name, bindings] of Object.entries(targets)) {
   const policy = name === "content"
     ? `var elementFragments = ${JSON.stringify(buildElementTable())};\n${source}`
     : source;
-  const program = compilePolicy(policy, Object.keys(bindings));
+  const program = compilePolicy(policy, Object.keys(bindings), opcodes);
   assertNoRuleLiterals(program.constants);
   if (program.constants.some(value => typeof value === "string" && containsIdentifier(value))) {
     throw new Error("Personal identifier in policy constants");

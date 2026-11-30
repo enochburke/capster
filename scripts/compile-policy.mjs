@@ -1,12 +1,4 @@
 import { parse } from "acorn";
-import { Op } from "../runtime/opcodes.mjs";
-
-const binaryOps = new Map([
-  ["+", Op.ADD],
-  ["<", Op.LT],
-  ["===", Op.EQ],
-  ["!==", Op.NE],
-]);
 
 function reject(node, reason = node.type) {
   throw new Error(`Unsupported policy syntax at ${node.loc.start.line}:${node.loc.start.column + 1}: ${reason}`);
@@ -45,7 +37,13 @@ function collectVariables(node, variables) {
   }
 }
 
-export function compilePolicy(source, imports) {
+export function compilePolicy(source, imports, opcodes) {
+  const binaryOps = new Map([
+    ["+", opcodes.ADD],
+    ["<", opcodes.LT],
+    ["===", opcodes.EQ],
+    ["!==", opcodes.NE],
+  ]);
   const ast = parse(source, { ecmaVersion: 2022, locations: true });
   const importSlots = new Map(imports.map((name, index) => [name, index]));
   const globals = new Map();
@@ -76,17 +74,17 @@ export function compilePolicy(source, imports) {
   }
 
   function literal(value) {
-    emit(Op.CONST, register(constants, value));
+    emit(opcodes.CONST, register(constants, value));
   }
 
   function identifier(node, locals, store = false) {
     const name = node.name;
-    if (locals.has(name)) return emit(store ? Op.STORE_LOCAL : Op.LOCAL, locals.get(name));
-    if (globals.has(name)) return emit(store ? Op.STORE_GLOBAL : Op.GLOBAL, globals.get(name));
+    if (locals.has(name)) return emit(store ? opcodes.STORE_LOCAL : opcodes.LOCAL, locals.get(name));
+    if (globals.has(name)) return emit(store ? opcodes.STORE_GLOBAL : opcodes.GLOBAL, globals.get(name));
     if (store) reject(node, `cannot assign ${name}`);
-    if (functions.has(name)) return emit(Op.FUNCTION, functions.get(name));
-    if (name === "undefined") return emit(Op.UNDEFINED);
-    if (importSlots.has(name)) return emit(Op.IMPORT, importSlots.get(name));
+    if (functions.has(name)) return emit(opcodes.FUNCTION, functions.get(name));
+    if (name === "undefined") return emit(opcodes.UNDEFINED);
+    if (importSlots.has(name)) return emit(opcodes.IMPORT, importSlots.get(name));
     reject(node, `unknown binding ${name}`);
   }
 
@@ -106,7 +104,7 @@ export function compilePolicy(source, imports) {
         return literal(node.value);
       case "MemberExpression":
         member(node, locals);
-        return emit(Op.GET);
+        return emit(opcodes.GET);
       case "AssignmentExpression": {
         if (node.operator !== "=") reject(node, node.operator);
         if (node.left.type === "Identifier") {
@@ -116,14 +114,14 @@ export function compilePolicy(source, imports) {
         if (node.left.type !== "MemberExpression") reject(node.left);
         member(node.left, locals);
         expression(node.right, locals);
-        return emit(Op.SET);
+        return emit(opcodes.SET);
       }
       case "ArrayExpression":
         for (const item of node.elements) {
           if (!item) reject(node, "sparse array");
           expression(item, locals);
         }
-        return emit(Op.ARRAY, node.elements.length);
+        return emit(opcodes.ARRAY, node.elements.length);
       case "ObjectExpression":
         for (const item of node.properties) {
           if (item.type !== "Property" || item.kind !== "init" || item.method) reject(item);
@@ -133,7 +131,7 @@ export function compilePolicy(source, imports) {
           else reject(item.key);
           expression(item.value, locals);
         }
-        return emit(Op.OBJECT, node.properties.length);
+        return emit(opcodes.OBJECT, node.properties.length);
       case "BinaryExpression":
         if (!binaryOps.has(node.operator)) reject(node, node.operator);
         expression(node.left, locals);
@@ -142,13 +140,13 @@ export function compilePolicy(source, imports) {
       case "UnaryExpression":
         if (node.operator !== "!") reject(node, node.operator);
         expression(node.argument, locals);
-        return emit(Op.NOT);
+        return emit(opcodes.NOT);
       case "LogicalExpression": {
         if (node.operator !== "&&" && node.operator !== "||") reject(node, node.operator);
         expression(node.left, locals);
-        emit(Op.DUP);
-        const done = jump(node.operator === "&&" ? Op.FALSE : Op.TRUE);
-        emit(Op.POP);
+        emit(opcodes.DUP);
+        const done = jump(node.operator === "&&" ? opcodes.FALSE : opcodes.TRUE);
+        emit(opcodes.POP);
         expression(node.right, locals);
         return patch(done);
       }
@@ -157,17 +155,17 @@ export function compilePolicy(source, imports) {
         const method = node.type === "CallExpression" && node.callee.type === "MemberExpression";
         if (method) {
           member(node.callee, locals);
-          emit(Op.PREPARE_METHOD);
+          emit(opcodes.PREPARE_METHOD);
         } else {
           expression(node.callee, locals);
         }
         for (const argument of node.arguments) expression(argument, locals);
-        const operation = node.type === "NewExpression" ? Op.CONSTRUCT : method ? Op.METHOD : Op.CALL;
+        const operation = node.type === "NewExpression" ? opcodes.CONSTRUCT : method ? opcodes.METHOD : opcodes.CALL;
         return emit(operation, node.arguments.length);
       }
       case "AwaitExpression":
         expression(node.argument, locals);
-        return emit(Op.AWAIT);
+        return emit(opcodes.AWAIT);
       default:
         reject(node);
     }
@@ -185,18 +183,18 @@ export function compilePolicy(source, imports) {
           if (!declaration.init) continue;
           expression(declaration.init, locals);
           identifier(declaration.id, locals, true);
-          emit(Op.POP);
+          emit(opcodes.POP);
         }
         return;
       case "ExpressionStatement":
         expression(node.expression, locals);
-        return emit(Op.POP);
+        return emit(opcodes.POP);
       case "IfStatement": {
         expression(node.test, locals);
-        const otherwise = jump(Op.FALSE);
+        const otherwise = jump(opcodes.FALSE);
         statement(node.consequent, locals);
         if (!node.alternate) return patch(otherwise);
-        const done = jump(Op.JUMP);
+        const done = jump(opcodes.JUMP);
         patch(otherwise);
         statement(node.alternate, locals);
         return patch(done);
@@ -205,27 +203,27 @@ export function compilePolicy(source, imports) {
         if (node.init?.type === "VariableDeclaration") statement(node.init, locals);
         else if (node.init) {
           expression(node.init, locals);
-          emit(Op.POP);
+          emit(opcodes.POP);
         }
         const head = code.length;
         let done;
         if (node.test) {
           expression(node.test, locals);
-          done = jump(Op.FALSE);
+          done = jump(opcodes.FALSE);
         }
         statement(node.body, locals);
         if (node.update) {
           expression(node.update, locals);
-          emit(Op.POP);
+          emit(opcodes.POP);
         }
-        emit(Op.JUMP, head);
+        emit(opcodes.JUMP, head);
         if (done !== undefined) patch(done);
         return;
       }
       case "ReturnStatement":
         if (node.argument) expression(node.argument, locals);
-        else emit(Op.UNDEFINED);
-        return emit(Op.RETURN);
+        else emit(opcodes.UNDEFINED);
+        return emit(opcodes.RETURN);
       default:
         reject(node);
     }
@@ -244,8 +242,8 @@ export function compilePolicy(source, imports) {
     metadata.push([code.length, locals.size, fn?.async ?? false, fn?.params.length ?? 0]);
     const body = fn ? fn.body.body : ast.body.filter((node) => node.type !== "FunctionDeclaration");
     for (const child of body) statement(child, locals);
-    emit(Op.UNDEFINED);
-    emit(Op.RETURN);
+    emit(opcodes.UNDEFINED);
+    emit(opcodes.RETURN);
   }
 
   compileFunction(null);
