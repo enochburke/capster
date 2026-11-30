@@ -49,9 +49,18 @@ export async function buildVm() {
   try {
     module.resolveNames();
     module.validate();
+    const core = module.toBinary({ write_debug_names: false }).buffer;
+    const compiled = new WebAssembly.Module(core);
+    const imports = WebAssembly.Module.imports(compiled);
+    const exports = WebAssembly.Module.exports(compiled);
+    if (imports.some(({ module, name }) => module !== names.get("bridge") || !aliases.has(name)) ||
+        exports.some(({ name }) => !aliases.has(name)) ||
+        WebAssembly.Module.customSections(compiled, "name").length) {
+      throw new Error("Interpreter includes a non-generated ABI name or debug names");
+    }
     return {
       opcodes,
-      core: module.toBinary({ write_debug_names: false }).buffer,
+      core,
       define: Object.fromEntries([...names].map(([name, alias]) => [`VM_ABI.${name}`, JSON.stringify(alias)])),
     };
   } finally {

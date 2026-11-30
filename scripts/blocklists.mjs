@@ -11,7 +11,7 @@ function literals(entries) {
 const urlContains = literals(blocklists.urlContains);
 const urlEndsWith = literals(blocklists.urlEndsWith);
 const elementFragments = literals(blocklists.elementAttributeContains);
-const protectedLiterals = literals(blocklists.releaseSubstringChecks);
+const protectedLiterals = literals([...urlContains, ...elementFragments, ...blocklists.releaseSubstringChecks]);
 
 export function buildElementTable() {
   const key = randomBytes(32);

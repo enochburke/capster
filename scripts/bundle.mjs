@@ -37,9 +37,19 @@ const targets = {
   },
 };
 
-function stripComments(code) {
-  const comments = [];
-  parse(code, { ecmaVersion: "latest", onComment: comments });
+function scriptLiterals(code, comments) {
+  const literals = [];
+  parse(code, {
+    ecmaVersion: "latest",
+    onComment: comments,
+    onToken({ type, value }) {
+      if ((type.label === "string" || type.label === "template") && typeof value === "string") literals.push(value);
+    },
+  });
+  return literals;
+}
+
+function stripComments(code, comments) {
   for (const { start, end } of comments.reverse()) {
     const space = code.slice(start, end).replace(/[^\r\n]/g, " ");
     code = code.slice(0, start) + space + code.slice(end);
@@ -84,10 +94,12 @@ async function buildBundle(name, bindings, program, attempt) {
     legalComments: "none",
     define,
   });
-  if (/\bVM_ABI\b/.test(built.outputFiles[0].text)) throw new Error("Unresolved interpreter bridge name");
-  assertNoRuleLiterals([built.outputFiles[0].text]);
-  if (containsIdentifier(built.outputFiles[0].text)) throw new Error("Personal identifier in bundled source");
-  const native = await releaseDiagnostics(built.outputFiles[0].text, { vendor: true });
+  const bundled = built.outputFiles[0].text;
+  if (/\bVM_ABI\b/.test(bundled)) throw new Error("Unresolved interpreter bridge name");
+  const surface = [bundled, ...scriptLiterals(bundled)];
+  assertNoRuleLiterals(surface);
+  if (surface.some(containsIdentifier)) throw new Error("Personal identifier in bundled source");
+  const native = await releaseDiagnostics(bundled, { vendor: true });
   const protectedLoader = JavaScriptObfuscator.obfuscate(native, {
     optionsPreset: "high-obfuscation",
     target: "browser-no-eval",
@@ -98,8 +110,13 @@ async function buildBundle(name, bindings, program, attempt) {
     disableConsoleOutput: false,
     sourceMap: false,
   }).getObfuscatedCode();
-  const bundle = stripComments(`((capsterImage) => { try {\n${protectedLoader}\n} catch { console.error(${JSON.stringify(releaseError)}); } })(${JSON.stringify(image)});`);
-  if (!containsIdentifier(bundle)) return bundle;
+  const entry = `((capsterImage) => { try {\n${protectedLoader}\n} catch { console.error(${JSON.stringify(releaseError)}); } })(${JSON.stringify(image)});`;
+  const comments = [];
+  const literals = scriptLiterals(entry, comments);
+  const bundle = stripComments(entry, comments);
+  const output = [bundle, ...literals];
+  assertNoRuleLiterals(output);
+  if (!output.some(containsIdentifier)) return bundle;
 }
 
 const { core, define, opcodes } = await buildVm();
@@ -107,6 +124,7 @@ const coreText = Buffer.from(core).toString("latin1");
 assertNoRuleLiterals([coreText]);
 if (containsIdentifier(coreText)) throw new Error("Personal identifier in interpreter");
 const bundles = { "requests.json": buildRequestRuleset() };
+assertNoRuleLiterals([bundles["requests.json"]]);
 if (containsIdentifier(JSON.stringify(JSON.parse(bundles["requests.json"])))) {
   throw new Error("Personal identifier in request rules");
 }
@@ -128,5 +146,4 @@ for (const [name, bindings] of Object.entries(targets)) {
   if (!bundle) throw new Error("Could not generate an identifier-free bundle");
   bundles[`${name}.js`] = bundle;
 }
-assertNoRuleLiterals(Object.values(bundles));
 process.stdout.write(JSON.stringify(bundles));

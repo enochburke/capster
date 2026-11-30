@@ -62,6 +62,7 @@ def launch(target, directory, archive):
         options=options,
         service=FirefoxService(
             shutil.which("geckodriver"), service_args=["--allow-system-access"],
+            env={**os.environ, "MOZ_REMOTE_ALLOW_SYSTEM_ACCESS": "1"},
             log_output=sys.stderr if target == "firefox-140" else None,
         ),
     )
@@ -559,15 +560,22 @@ def check_quota_error(driver, server):
         ]
 
 
+def sealed_envelope(source):
+    envelope = re.search(rb'\}\)\("([A-Za-z0-9+/]+={0,2})"\);\s*\Z', source)
+    assert envelope, "Expected the release script to end in its encrypted envelope"
+    payload = base64.b64decode(envelope[1], validate=True)
+    assert len(payload) > 28, "Expected ciphertext after the nonce and authentication tag"
+    return envelope, payload
+
+
 def check_damaged_content(archive, port):
     with tempfile.TemporaryDirectory() as temp:
         directory = Path(temp)
         unpack_release(archive, directory)
         entry = directory / "content.js"
         source = entry.read_bytes()
-        envelope = re.search(rb'\}\)\("([A-Za-z0-9+/]+={0,2})"\);\s*\Z', source)
-        assert envelope, "Expected the release content entry to end in its encrypted envelope"
-        damaged = bytearray(base64.b64decode(envelope[1], validate=True))
+        envelope, payload = sealed_envelope(source)
+        damaged = bytearray(payload)
         damaged[-1] ^= 1
         entry.write_bytes(source[:envelope.start(1)] + base64.b64encode(damaged) + source[envelope.end(1):])
 
@@ -616,6 +624,8 @@ def main():
         package = "chromium" if target == "chromium" else "firefox"
         archive = Path(f"dist/capster-{package}.zip").resolve()
         manifest = unpack_release(archive, directory)
+        for entry in ("background.js", "content.js"):
+            sealed_envelope((directory / entry).read_bytes())
         with launch(target, directory, archive) as driver:
             if target == "firefox-140":
                 assert driver.capabilities["browserVersion"].startswith("140.")
