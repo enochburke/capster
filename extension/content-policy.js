@@ -1,6 +1,5 @@
 var marker = "data-capster-ad";
 var active = "data-capster-enabled";
-var matchesElement = createSelectorMatcher(elementFragments, marker, active);
 var enabledRoot = ":root[" + active + "]";
 var hideRule = enabledRoot + "[" + marker + "], " + enabledRoot + " [" + marker + "] { display: none !important; }";
 var constructedSheet;
@@ -36,7 +35,7 @@ function ensureStyles(root) {
 }
 
 function markElements(pending) {
-  var elements = getWorkItems(pending);
+  var elements = NativeArray.from(pending);
   for (var i = 0; i < elements.length; i = i + 1) {
     var element = elements[i];
     element.toggleAttribute(marker, matchesElement(element));
@@ -52,7 +51,7 @@ function inspectRecord(record, pending) {
   }
   for (var i = 0; i < record.addedNodes.length; i = i + 1) {
     var added = record.addedNodes[i];
-    if (added.nodeType === 1 && added.isConnected) findRuleCandidates(added, matchesElement, marker, pending);
+    if (added.nodeType === 1 && added.isConnected) findRuleCandidates(added, pending);
   }
 }
 
@@ -60,7 +59,7 @@ function inspectContent(records) {
   var root = pageDocument.documentElement;
   if (!root) return;
   ensureStyles(root);
-  var pending = makeWorkSet();
+  var pending = new NativeSet();
   for (var i = 0; i < records.length; i = i + 1) inspectRecord(records[i], pending);
   markElements(pending);
 }
@@ -74,8 +73,8 @@ function syncContent() {
     return;
   }
   ensureStyles(root);
-  var pending = makeWorkSet();
-  findRuleCandidates(root, matchesElement, marker, pending);
+  var pending = new NativeSet();
+  findRuleCandidates(root, pending);
   markElements(pending);
   root.toggleAttribute(active, true);
   observer.observe(root, observation);

@@ -17,12 +17,14 @@ const targets = {
     pageDocument: "globalThis.document",
     NativeMutationObserver: "globalThis.MutationObserver",
     NativeStyleSheet: "globalThis.CSSStyleSheet",
+    NativeArray: "Array",
+    NativeSet: "Set",
+    NativeObject: "Object",
+    NativeElement: "globalThis.Element",
+    NativeNodeFilter: "globalThis.NodeFilter",
     readAdoptedSheets: "readAdoptedSheets",
-    createSelectorMatcher: "createSelectorMatcher",
-    findRuleCandidates: "findRuleCandidates",
+    createFingerprint: "createFingerprint",
     guardedCallback: "guardedCallback",
-    makeWorkSet: "makeWorkSet",
-    getWorkItems: "getWorkItems",
     emitError: "emitError",
   },
   background: {
@@ -60,8 +62,8 @@ async function buildBundle(name, bindings, program, attempt) {
   const loader = `
     import { startMachine } from "./runtime/machine.mjs";
     import { openProgram } from "./runtime/image.mjs";
-    import { browserApi, bufferBrowserEvents, emitError, findRuleCandidates, makeWorkSet, getWorkItems, guardedCallback, readAdoptedSheets } from "./runtime/browser.mjs";
-    import { createSelectorMatcher } from "./runtime/selector-matcher.mjs";
+    import { browserApi, bufferBrowserEvents, emitError, guardedCallback, readAdoptedSheets } from "./runtime/browser.mjs";
+    import { createFingerprint } from "./runtime/fingerprint.mjs";
     const decode = value => Uint8Array.from(atob(value), char => char.charCodeAt(0));
     ${name === "background" ? "const events = bufferBrowserEvents([browserApi.action.onClicked, browserApi.runtime.onStartup, browserApi.runtime.onInstalled]);" : ""}
     async function boot() {
@@ -108,10 +110,11 @@ const bundles = { "requests.json": buildRequestRuleset() };
 if (containsIdentifier(JSON.stringify(JSON.parse(bundles["requests.json"])))) {
   throw new Error("Personal identifier in request rules");
 }
+const matcher = await readFile(new URL("extension/matcher-policy.js", root), "utf8");
 for (const [name, bindings] of Object.entries(targets)) {
   const source = await readFile(new URL(`extension/${name}-policy.js`, root), "utf8");
   const policy = name === "content"
-    ? `var elementFragments = ${JSON.stringify(buildElementTable())};\n${source}`
+    ? `var elementFragments = ${JSON.stringify(buildElementTable())};\n${matcher}\n${source}`
     : source;
   const program = compilePolicy(policy, Object.keys(bindings), opcodes);
   assertNoRuleLiterals(program.constants);

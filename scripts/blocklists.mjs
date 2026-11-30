@@ -15,12 +15,16 @@ const protectedLiterals = literals(blocklists.releaseSubstringChecks);
 
 export function buildElementTable() {
   const key = randomBytes(32);
-  const rules = elementFragments.map(value => ({
-    prefix: value.slice(0, Math.min(2, value.length - 1)),
-    length: value.length,
-    hash: createHmac("sha256", key).update(value).digest("hex"),
-  }));
-  return { key: key.toString("hex"), rules };
+  const byPrefix = new Map();
+  for (const value of elementFragments) {
+    const prefix = value.slice(0, Math.min(2, value.length - 1));
+    if (!byPrefix.has(prefix)) byPrefix.set(prefix, new Map());
+    const lengths = byPrefix.get(prefix);
+    if (!lengths.has(value.length)) lengths.set(value.length, []);
+    lengths.get(value.length).push(createHmac("sha256", key).update(value).digest("hex"));
+  }
+  const groups = Array.from(byPrefix, ([prefix, lengths]) => [prefix, [...lengths]]);
+  return { key: key.toString("hex"), groups };
 }
 
 function urlCondition(value, suffix) {
