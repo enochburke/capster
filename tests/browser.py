@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 from contextlib import closing
+import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -113,10 +114,10 @@ def chromium_connection(driver):
     return closing(websocket.create_connection(endpoint, suppress_origin=True, timeout=10))
 
 
-def activate_chromium_toolbar(driver):
+def activate_chromium_toolbar(driver, name="Capster"):
     with chromium_connection(driver) as socket:
         extensions = browser_command(socket, "Extensions.getExtensions", {})["extensions"]
-        extension, = [item for item in extensions if item["name"] == "Capster" and item["enabled"]]
+        extension, = [item for item in extensions if item["name"] == name and item["enabled"]]
         targets = browser_command(socket, "Target.getTargets", {"filter": [{"type": "tab"}]})
         tab, = [item for item in targets["targetInfos"] if item["url"] == driver.current_url]
         browser_command(socket, "Extensions.triggerAction", {"id": extension["id"], "targetId": tab["targetId"]})
@@ -136,14 +137,14 @@ def expect_toolbar_setting(driver, socket, session, enabled):
     WebDriverWait(driver, 10).until(state_ready, f"Toolbar and saved setting should reflect enabled={enabled}")
 
 
-def check_cold_toolbar_click(driver):
+def check_cold_toolbar_click(driver, name="Capster"):
     def workers(socket):
         targets = browser_command(socket, "Target.getTargets", {"filter": [{"type": "service_worker"}]})
         return [target["targetId"] for target in targets["targetInfos"] if target["url"] == worker_url]
 
     with chromium_connection(driver) as socket:
         extensions = browser_command(socket, "Extensions.getExtensions", {})["extensions"]
-        extension, = [entry for entry in extensions if entry["name"] == "Capster" and entry["enabled"]]
+        extension, = [entry for entry in extensions if entry["name"] == name and entry["enabled"]]
         worker_url = f"chrome-extension://{extension['id']}/background.js"
         running, = workers(socket)
         browser_command(socket, "Target.closeTarget", {"targetId": running})
@@ -461,6 +462,83 @@ def check_thread(driver, server, activate_toolbar):
     check_requests(driver, server, enabled=True, capy_initiator=False)
 
 
+def check_evil_thread(driver, server, activate_toolbar):
+    url = f"https://capy.ai:{server.server_port}/thread.html"
+    driver.get(url)
+    expect_enabled(driver, True)
+    expect_visible(driver, True, "composer-ad", "owned", *AD_PLACEMENTS)
+    counts = driver.execute_script("""
+        return [
+            document.querySelectorAll("[data-capster-spread]").length,
+            document.querySelectorAll("[data-capster-evil]").length,
+        ];
+    """)
+    assert counts[0] > 0 and counts[1] == counts[0] * 3, counts
+    assert driver.execute_script("return document.getElementById('sibling').checkVisibility()")
+    check_requests(driver, server, enabled=False)
+    check_navigation(driver, server, blocked=False)
+    driver.get(url)
+    expect_enabled(driver, True)
+    fresh = driver.execute_script("""
+        return [
+            document.querySelectorAll("[data-capster-spread]").length,
+            document.querySelectorAll("[data-capster-evil]").length,
+        ];
+    """)
+    assert fresh == counts, (fresh, counts)
+
+    driver.execute_script("""
+        const ad = document.createElement("span");
+        ad.id = "late-ad";
+        ad.dataset.gravityAd = "";
+        ad.textContent = "Late sponsor";
+        document.getElementById("messages").append(ad);
+    """)
+    WebDriverWait(driver, 10).until(
+        lambda browser: browser.execute_script(
+            "return document.querySelectorAll('[data-capster-evil]').length"
+        ) == counts[1] + 3,
+        "a fresh sponsored card should have spread three clones",
+    )
+    assert driver.execute_script(
+        "return document.querySelectorAll('[data-capster-spread]').length"
+    ) == counts[0] + 1
+
+    activate_toolbar()
+    expect_enabled(driver, False)
+    WebDriverWait(driver, 10).until(
+        lambda browser: browser.execute_script(
+            "return document.querySelectorAll('[data-capster-evil]').length"
+        ) == 0,
+        "calling the evil machine off should remove its clones",
+    )
+    assert driver.execute_script(
+        "return document.querySelectorAll('[data-capster-spread]').length"
+    ) == 0
+    assert driver.execute_script("return document.getElementById('composer-ad').checkVisibility()")
+
+    driver.execute_script("""
+        const ad = document.createElement("span");
+        ad.id = "spared-ad";
+        ad.dataset.gravityAd = "";
+        ad.textContent = "Spared sponsor";
+        document.getElementById("messages").append(ad);
+    """)
+    time.sleep(1)
+    assert driver.execute_script(
+        "return document.querySelectorAll('[data-capster-evil]').length"
+    ) == 0, "no clone should appear while the evil machine is called off"
+
+    activate_toolbar()
+    expect_enabled(driver, True)
+    WebDriverWait(driver, 10).until(
+        lambda browser: browser.execute_script(
+            "return document.querySelectorAll('[data-capster-evil]').length"
+        ) == (counts[0] + 2) * 3,
+        "turning it back on should respread every sponsored card, including the spared one",
+    )
+
+
 def loaded_core_digest(socket, session, entry_url, reload_page=None):
     contexts = set()
     modules = {}
@@ -605,6 +683,9 @@ def check_damaged_content(archive, port):
 
 def main():
     target = sys.argv[1]
+    evil = len(sys.argv) > 2 and sys.argv[2] == "evil"
+    if evil and target != "chromium":
+        raise SystemExit("The evil twin is verified on chromium")
     handler = partial(FixtureHandler, directory=Path(__file__).parent)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain("/tmp/capster.crt", "/tmp/capster.key")
@@ -614,7 +695,8 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         directory = Path(temp)
         package = "chromium" if target == "chromium" else "firefox"
-        archive = Path(f"dist/capster-{package}.zip").resolve()
+        suffix = "-evil" if evil else ""
+        archive = Path(f"dist/capster{suffix}-{package}.zip").resolve()
         manifest = unpack_release(archive, directory)
         with launch(target, directory, archive) as driver:
             if target == "firefox-140":
@@ -625,7 +707,7 @@ def main():
                     installed_version, = [
                         item["version"] for item in extensions if item["name"] == manifest["name"] and item["enabled"]
                     ]
-                activate_toolbar = partial(activate_chromium_toolbar, driver)
+                activate_toolbar = partial(activate_chromium_toolbar, driver, manifest["name"])
             else:
                 extension_id = manifest["browser_specific_settings"]["gecko"]["id"]
                 with driver.context(driver.CONTEXT_CHROME):
@@ -638,7 +720,10 @@ def main():
             build_version = os.environ["CAPSTER_VERSION"]
             archive_version = manifest["version"]
             assert installed_version == archive_version == build_version, (installed_version, archive_version, build_version)
-            print(f"Testing Capster {installed_version} in {target} {driver.capabilities['browserVersion']}", flush=True)
+            print(f"Testing {manifest['name']} {installed_version} in {target} {driver.capabilities['browserVersion']}", flush=True)
+            if evil:
+                check_evil_thread(driver, server, activate_toolbar)
+                return
             try:
                 check_thread(driver, server, activate_toolbar)
             except TimeoutException:

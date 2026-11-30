@@ -11,6 +11,7 @@ import { releaseDiagnostics, releaseError } from "./diagnostics.mjs";
 import { assertNoRuleLiterals, buildElementTable, buildRequestRuleset } from "./blocklists.mjs";
 import privateIdentifiers from "./private-identifiers.json" with { type: "json" };
 
+const flavor = process.argv[2] || "extension";
 const root = new URL("../", import.meta.url);
 const targets = {
   content: {
@@ -119,12 +120,15 @@ async function buildBundle(name, bindings, program, attempt) {
 
 const core = await compileInterpreter();
 if (containsIdentifier(Buffer.from(core).toString("latin1"))) throw new Error("Personal identifier in interpreter");
-const bundles = { "requests.json": buildRequestRuleset() };
-if (containsIdentifier(JSON.stringify(JSON.parse(bundles["requests.json"])))) {
-  throw new Error("Personal identifier in request rules");
+const bundles = {};
+if (flavor === "extension") {
+  bundles["requests.json"] = buildRequestRuleset();
+  if (containsIdentifier(JSON.stringify(JSON.parse(bundles["requests.json"])))) {
+    throw new Error("Personal identifier in request rules");
+  }
 }
 for (const [name, bindings] of Object.entries(targets)) {
-  const source = await readFile(new URL(`extension/${name}-policy.js`, root), "utf8");
+  const source = await readFile(new URL(`${flavor}/${name}-policy.js`, root), "utf8");
   const policy = name === "content"
     ? `var elementFragments = ${JSON.stringify(buildElementTable())};\n${source}`
     : source;

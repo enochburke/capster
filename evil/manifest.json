@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "Evil Capster",
+  "version": "0.0.1.0",
+  "description": "The evil twin of Capster: it leaves ad requests alone and clones every sponsored card it finds. Click the toolbar icon to call it off.",
+  "permissions": ["storage"],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "action": {
+    "default_title": "Evil Capster is on — click to call it off",
+    "default_icon": {
+      "16": "icons/off-16.png",
+      "32": "icons/off-32.png",
+      "48": "icons/off-48.png",
+      "128": "icons/off-128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/off-16.png",
+    "32": "icons/off-32.png",
+    "48": "icons/off-48.png",
+    "128": "icons/off-128.png"
+  },
+  "background": {
+    "service_worker": "compiled/background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://capy.ai/*", "https://www.capy.ai/*"],
+      "js": ["compiled/content.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 /dist/
 /extension/compiled/
+/evil/compiled/
 __pycache__/
 .DS_Store
 /node_modules/

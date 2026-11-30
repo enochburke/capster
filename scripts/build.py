@@ -19,8 +19,11 @@ def contains_identifier(data):
     return any(value in lowercase for value in PRIVATE_IDENTIFIERS)
 
 
-def read_icon(filename):
-    data = (SOURCE / filename).read_bytes()
+FLAVOR_SUFFIXES = {"extension": "", "evil": "-evil"}
+
+
+def read_icon(source, filename):
+    data = (source / filename).read_bytes()
     if not data.startswith(b"\x89PNG\r\n\x1a\n"):
         raise ValueError("Invalid release icon")
     offset = 8
@@ -53,21 +56,26 @@ def release_archive(files):
     raise ValueError("Personal identifier in ZIP metadata")
 
 
-def build(browser, assets, version):
-    manifest = json.loads((SOURCE / "manifest.json").read_text(encoding="utf-8"))
+def build(flavor, browser, assets, version):
+    source = ROOT / flavor
+    suffix = FLAVOR_SUFFIXES[flavor]
+    manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
     manifest["version"] = version
     manifest["content_scripts"][0]["js"] = ["content.js"]
-    manifest["declarative_net_request"]["rule_resources"][0]["path"] = "requests.json"
+    if "declarative_net_request" in manifest:
+        manifest["declarative_net_request"]["rule_resources"][0]["path"] = "requests.json"
     manifest["background"] = {"service_worker": "background.js"}
     if browser == "firefox":
         manifest["background"] = {"scripts": ["background.js"]}
-        manifest["browser_specific_settings"] = {
-            "gecko": {
-                "id": "{0414e4dc-d886-4376-8b8f-881ff4d36468}",
-                "strict_min_version": "140.0",
-                "data_collection_permissions": {"required": ["none"]},
-            }
+        gecko = {
+            "id": "{0414e4dc-d886-4376-8b8f-881ff4d36468}",
+            "strict_min_version": "140.0",
+            "data_collection_permissions": {"required": ["none"]},
         }
+        if "browser_specific_settings" in manifest:
+            manifest["browser_specific_settings"].setdefault("gecko", gecko)
+        else:
+            manifest["browser_specific_settings"] = {"gecko": gecko}
 
     files = {"manifest.json": (json.dumps(manifest, indent=2) + "\n").encode()}
     files.update(assets)
@@ -77,12 +85,13 @@ def build(browser, assets, version):
         ("@noble/hashes", "LICENSE"),
     ):
         files[f"licenses/{name}.txt"] = (ROOT / "node_modules" / name / license_file).read_bytes()
+    icon_source = source if (source / "icons").exists() else ROOT / "extension"
     for state in ("on", "off"):
         for size in manifest["icons"]:
             filename = f"icons/{state}-{size}.png"
-            files[filename] = read_icon(filename)
+            files[filename] = read_icon(icon_source, filename)
 
-    archive = DIST / f"capster-{browser}.zip"
+    archive = DIST / f"capster{suffix}-{browser}.zip"
     if contains_identifier(archive.name.encode()):
         raise ValueError("Personal identifier in release filename")
     archive.write_bytes(release_archive(files))
@@ -92,12 +101,13 @@ def build(browser, assets, version):
 if __name__ == "__main__":
     version = release_version(ROOT)
     DIST.mkdir(exist_ok=True)
-    bundles = subprocess.check_output(["node", ROOT / "scripts" / "bundle.mjs"], cwd=ROOT)
-    assets = {name: content.encode() for name, content in json.loads(bundles).items()}
-    compiled = SOURCE / "compiled"
-    compiled.mkdir(exist_ok=True)
-    for name, content in assets.items():
-        (compiled / name).write_bytes(content)
-    for browser in ("chromium", "firefox"):
-        build(browser, assets, version)
+    for flavor in ("extension", "evil"):
+        bundles = subprocess.check_output(["node", ROOT / "scripts" / "bundle.mjs", flavor], cwd=ROOT)
+        assets = {name: content.encode() for name, content in json.loads(bundles).items()}
+        compiled = ROOT / flavor / "compiled"
+        compiled.mkdir(exist_ok=True)
+        for name, content in assets.items():
+            (compiled / name).write_bytes(content)
+        for browser in ("chromium", "firefox"):
+            build(flavor, browser, assets, version)
     (DIST / "version.txt").write_text(version + "\n", encoding="utf-8")

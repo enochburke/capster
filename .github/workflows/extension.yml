@@ -36,6 +36,8 @@ jobs:
           path: |
             dist/capster-chromium.zip
             dist/capster-firefox.zip
+            dist/capster-evil-chromium.zip
+            dist/capster-evil-firefox.zip
           if-no-files-found: error
           compression-level: 0
 
@@ -82,6 +84,14 @@ jobs:
           CHROME_BINARY: ${{ steps.chrome.outputs.chrome-path }}
           CHROMEDRIVER_BINARY: ${{ steps.chrome.outputs.chromedriver-path }}
         run: xvfb-run -a /tmp/capster-venv/bin/python tests/browser.py ${{ matrix.browser }}
+
+      - name: Exercise the evil twin
+        if: matrix.browser == 'chromium'
+        env:
+          CAPSTER_VERSION: ${{ needs.package.outputs.version }}
+          CHROME_BINARY: ${{ steps.chrome.outputs.chrome-path }}
+          CHROMEDRIVER_BINARY: ${{ steps.chrome.outputs.chromedriver-path }}
+        run: xvfb-run -a /tmp/capster-venv/bin/python tests/browser.py chromium evil
 
   publish:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
