@@ -3,9 +3,8 @@ import { fileURLToPath } from "node:url";
 import { parse } from "acorn";
 import { build } from "esbuild";
 import JavaScriptObfuscator from "javascript-obfuscator";
-import wabtFactory from "wabt";
 import { sealProgram } from "../runtime/image.mjs";
-import { Op } from "../runtime/opcodes.mjs";
+import { buildVm } from "./build-vm.mjs";
 import { compilePolicy } from "./compile-policy.mjs";
 import { releaseDiagnostics, releaseError } from "./diagnostics.mjs";
 import { assertNoRuleLiterals, buildElementTable, buildRequestRuleset } from "./blocklists.mjs";
@@ -18,12 +17,14 @@ const targets = {
     pageDocument: "globalThis.document",
     NativeMutationObserver: "globalThis.MutationObserver",
     NativeStyleSheet: "globalThis.CSSStyleSheet",
+    NativeArray: "Array",
+    NativeSet: "Set",
+    NativeObject: "Object",
+    NativeElement: "globalThis.Element",
+    NativeNodeFilter: "globalThis.NodeFilter",
     readAdoptedSheets: "readAdoptedSheets",
-    createSelectorMatcher: "createSelectorMatcher",
-    findRuleCandidates: "findRuleCandidates",
+    createFingerprint: "createFingerprint",
     guardedCallback: "guardedCallback",
-    makeWorkSet: "makeWorkSet",
-    getWorkItems: "getWorkItems",
     emitError: "emitError",
   },
   background: {
@@ -36,27 +37,19 @@ const targets = {
   },
 };
 
-async function compileInterpreter() {
-  const wabt = await wabtFactory();
-  const source = await readFile(new URL("runtime/core.wat", root), "utf8");
-  const values = { ...Op, OPCODE_COUNT: 1 + Math.max(...Object.values(Op)) };
-  const wat = source.replace(/\{\{(\w+)\}\}/g, (_, name) => {
-    if (!Object.hasOwn(values, name)) throw new Error(`Unknown interpreter instruction ${name}`);
-    return String(values[name]);
+function scriptLiterals(code, comments) {
+  const literals = [];
+  parse(code, {
+    ecmaVersion: "latest",
+    onComment: comments,
+    onToken({ type, value }) {
+      if ((type.label === "string" || type.label === "template") && typeof value === "string") literals.push(value);
+    },
   });
-  const module = wabt.parseWat("core.wat", wat, { reference_types: true });
-  try {
-    module.resolveNames();
-    module.validate();
-    return module.toBinary({ write_debug_names: false }).buffer;
-  } finally {
-    module.destroy();
-  }
+  return literals;
 }
 
-function stripComments(code) {
-  const comments = [];
-  parse(code, { ecmaVersion: "latest", onComment: comments });
+function stripComments(code, comments) {
   for (const { start, end } of comments.reverse()) {
     const space = code.slice(start, end).replace(/[^\r\n]/g, " ");
     code = code.slice(0, start) + space + code.slice(end);
@@ -79,8 +72,8 @@ async function buildBundle(name, bindings, program, attempt) {
   const loader = `
     import { startMachine } from "./runtime/machine.mjs";
     import { openProgram } from "./runtime/image.mjs";
-    import { browserApi, bufferBrowserEvents, emitError, findRuleCandidates, makeWorkSet, getWorkItems, guardedCallback, readAdoptedSheets } from "./runtime/browser.mjs";
-    import { createSelectorMatcher } from "./runtime/selector-matcher.mjs";
+    import { browserApi, bufferBrowserEvents, emitError, guardedCallback, readAdoptedSheets } from "./runtime/browser.mjs";
+    import { createFingerprint } from "./runtime/fingerprint.mjs";
     const decode = value => Uint8Array.from(atob(value), char => char.charCodeAt(0));
     ${name === "background" ? "const events = bufferBrowserEvents([browserApi.action.onClicked, browserApi.runtime.onStartup, browserApi.runtime.onInstalled]);" : ""}
     async function boot() {
@@ -99,10 +92,14 @@ async function buildBundle(name, bindings, program, attempt) {
     write: false,
     minify: true,
     legalComments: "none",
+    define,
   });
-  assertNoRuleLiterals([built.outputFiles[0].text]);
-  if (containsIdentifier(built.outputFiles[0].text)) throw new Error("Personal identifier in bundled source");
-  const native = await releaseDiagnostics(built.outputFiles[0].text, { vendor: true });
+  const bundled = built.outputFiles[0].text;
+  if (/\bVM_ABI\b/.test(bundled)) throw new Error("Unresolved interpreter bridge name");
+  const surface = [bundled, ...scriptLiterals(bundled)];
+  assertNoRuleLiterals(surface);
+  if (surface.some(containsIdentifier)) throw new Error("Personal identifier in bundled source");
+  const native = await releaseDiagnostics(bundled, { vendor: true });
   const protectedLoader = JavaScriptObfuscator.obfuscate(native, {
     optionsPreset: "high-obfuscation",
     target: "browser-no-eval",
@@ -113,22 +110,31 @@ async function buildBundle(name, bindings, program, attempt) {
     disableConsoleOutput: false,
     sourceMap: false,
   }).getObfuscatedCode();
-  const bundle = stripComments(`((capsterImage) => { try {\n${protectedLoader}\n} catch { console.error(${JSON.stringify(releaseError)}); } })(${JSON.stringify(image)});`);
-  if (!containsIdentifier(bundle)) return bundle;
+  const entry = `((capsterImage) => { try {\n${protectedLoader}\n} catch { console.error(${JSON.stringify(releaseError)}); } })(${JSON.stringify(image)});`;
+  const comments = [];
+  const literals = scriptLiterals(entry, comments);
+  const bundle = stripComments(entry, comments);
+  const output = [bundle, ...literals];
+  assertNoRuleLiterals(output);
+  if (!output.some(containsIdentifier)) return bundle;
 }
 
-const core = await compileInterpreter();
-if (containsIdentifier(Buffer.from(core).toString("latin1"))) throw new Error("Personal identifier in interpreter");
+const { core, define, opcodes } = await buildVm();
+const coreText = Buffer.from(core).toString("latin1");
+assertNoRuleLiterals([coreText]);
+if (containsIdentifier(coreText)) throw new Error("Personal identifier in interpreter");
 const bundles = { "requests.json": buildRequestRuleset() };
+assertNoRuleLiterals([bundles["requests.json"]]);
 if (containsIdentifier(JSON.stringify(JSON.parse(bundles["requests.json"])))) {
   throw new Error("Personal identifier in request rules");
 }
+const matcher = await readFile(new URL("extension/matcher-policy.js", root), "utf8");
 for (const [name, bindings] of Object.entries(targets)) {
   const source = await readFile(new URL(`extension/${name}-policy.js`, root), "utf8");
   const policy = name === "content"
-    ? `var elementFragments = ${JSON.stringify(buildElementTable())};\n${source}`
+    ? `var elementFragments = ${JSON.stringify(buildElementTable())};\n${matcher}\n${source}`
     : source;
-  const program = compilePolicy(policy, Object.keys(bindings));
+  const program = compilePolicy(policy, Object.keys(bindings), opcodes);
   assertNoRuleLiterals(program.constants);
   if (program.constants.some(value => typeof value === "string" && containsIdentifier(value))) {
     throw new Error("Personal identifier in policy constants");
@@ -140,5 +146,4 @@ for (const [name, bindings] of Object.entries(targets)) {
   if (!bundle) throw new Error("Could not generate an identifier-free bundle");
   bundles[`${name}.js`] = bundle;
 }
-assertNoRuleLiterals(Object.values(bundles));
 process.stdout.write(JSON.stringify(bundles));

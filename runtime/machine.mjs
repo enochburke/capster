@@ -35,29 +35,29 @@ export function startMachine(program, imports, coreBytes) {
   const read = (object, key) => object[key];
   const write = (object, key, value) => { object[key] = value; };
   const bridge = {
-    constants: shared(program.constants),
-    globals: shared(new Array(program.globalCount)),
-    imports: shared(imports),
-    functions: shared(functions),
-    undefinedValue: () => undefined,
-    push: (stack, value) => { stack.push(value); },
-    pop: (stack) => stack.pop(),
-    peek: (stack) => stack[stack.length - 1],
-    read,
-    write,
-    readAt: read,
-    writeAt: write,
-    array: takeValues,
-    object: takeObject,
-    call: Reflect.apply,
-    construct: (fn, args) => Reflect.construct(fn, args),
-    truth: (value) => Boolean(value),
-    add: (left, right) => left + right,
-    less: (left, right) => left < right,
-    equal: (left, right) => left === right,
-    unequal: (left, right) => left !== right,
-    not: (value) => !value,
-    suspend(pc, stack, locals, pending) {
+    [VM_ABI.constants]: shared(program.constants),
+    [VM_ABI.globals]: shared(new Array(program.globalCount)),
+    [VM_ABI.imports]: shared(imports),
+    [VM_ABI.functions]: shared(functions),
+    [VM_ABI.undefinedValue]: () => undefined,
+    [VM_ABI.push]: (stack, value) => { stack.push(value); },
+    [VM_ABI.pop]: (stack) => stack.pop(),
+    [VM_ABI.peek]: (stack) => stack[stack.length - 1],
+    [VM_ABI.read]: read,
+    [VM_ABI.write]: write,
+    [VM_ABI.readAt]: read,
+    [VM_ABI.writeAt]: write,
+    [VM_ABI.array]: takeValues,
+    [VM_ABI.object]: takeObject,
+    [VM_ABI.call]: Reflect.apply,
+    [VM_ABI.construct]: (fn, args) => Reflect.construct(fn, args),
+    [VM_ABI.truth]: (value) => Boolean(value),
+    [VM_ABI.add]: (left, right) => left + right,
+    [VM_ABI.less]: (left, right) => left < right,
+    [VM_ABI.equal]: (left, right) => left === right,
+    [VM_ABI.unequal]: (left, right) => left !== right,
+    [VM_ABI.not]: (value) => !value,
+    [VM_ABI.suspend](pc, stack, locals, pending) {
       return Promise.resolve(pending).then((value) => {
         stack.push(value);
         return run(pc, stack, locals);
@@ -65,8 +65,8 @@ export function startMachine(program, imports, coreBytes) {
     },
   };
   const module = new WebAssembly.Module(coreBytes);
-  const instance = new WebAssembly.Instance(module, { js: bridge });
-  const memory = instance.exports.memory;
+  const instance = new WebAssembly.Instance(module, { [VM_ABI.bridge]: bridge });
+  const memory = instance.exports[VM_ABI.memory];
   const bytes = program.code.length * Uint32Array.BYTES_PER_ELEMENT;
   if (bytes > memory.buffer.byteLength) {
     memory.grow(Math.ceil((bytes - memory.buffer.byteLength) / 65536));
@@ -75,6 +75,6 @@ export function startMachine(program, imports, coreBytes) {
   for (let i = 0; i < program.code.length; i++) {
     words.setUint32(i * Uint32Array.BYTES_PER_ELEMENT, program.code[i], true);
   }
-  run = instance.exports.run;
+  run = instance.exports[VM_ABI.run];
   return functions[program.start]();
 }

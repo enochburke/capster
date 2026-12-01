@@ -30,13 +30,4 @@ export function readAdoptedSheets(document) {
   }
 }
 
-export function findRuleCandidates(root, matchesElement, marker, pending) {
-  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-  for (let element = root; element; element = walker.nextNode()) {
-    if (element.hasAttribute(marker) || matchesElement(element)) pending.add(element);
-  }
-}
-
-export const makeWorkSet = () => new Set();
-export const getWorkItems = (set) => Array.from(set);
 export const emitError = (message) => console.error(message);
